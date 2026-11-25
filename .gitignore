@@ -3,3 +3,9 @@
 .idea/
 .vscode/
 .agents/
+.claude/
+
+# APM
+apm_modules/
+apm.lock.yaml
+apm.yml
