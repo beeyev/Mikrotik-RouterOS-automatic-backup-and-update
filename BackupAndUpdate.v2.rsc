@@ -11,9 +11,11 @@
 # You can contact me by e-mail at tebiev@mail.com
 #
 # IMPORTANT!
-# Supported RouterOS versions: v6.49 and newer v6, v7.23 and newer.
+# Supported RouterOS versions: v6.49 and newer v6, v7.23 and newer. On older ones the script stops.
 # The script must be saved as `BackupAndUpdate`, the update cycle runs it by that name after a reboot.
-# Policies the script and its scheduler task need: ftp,read,write,policy,test,sensitive,reboot
+# Recommended minimum policy for the script and its scheduler task: ftp,read,write,policy,test,sensitive,reboot
+# The script's policy must not be wider than the policy of the scheduler task that runs it:
+# RouterOS before 7.24 refuses to run the script otherwise.
 #
 # --- MODIFY THIS SECTION AS NEEDED ---
 # Notification e-mail
@@ -25,10 +27,8 @@
 #
 # osupdate  -   Installs new RouterOS if available and creates backups before/after update.
 #               Sends email only when an update is found.
-#               Set `forceBackup` to true to always create backups, even without updates
 #
 # osnotify  -   Sends email only if a new RouterOS update is found (no backups)
-#               Set `forceBackup` to always create backups on every run
 :local scriptMode "osupdate"
 
 # Additional parameter if you set `scriptMode` to `osupdate` or `osnotify`
@@ -59,8 +59,9 @@
 # Sends info if a newer (non-patch) version is found.
 :local installOnlyPatchUpdates false
 
-# Allows installing a new major version (scriptMode = "osupdate"), for example v6 to v7 offered by
-# the `testing` channel on v6. Only v7.23 or newer is installed. Read the MikroTik v7 upgrade notes first.
+# Allows installing a new major version (scriptMode = "osupdate"), v6 to v7. On v6 the script then
+# checks MikroTik's v6-to-v7 channel `upgrade` instead of `updateChannel`, and goes on with
+# `updateChannel` on v7. Only v7.23 or newer is installed. Read the MikroTik v7 upgrade notes first.
 :local allowMajorUpgrade false
 
 # Include public IP info in email if set to true
@@ -119,9 +120,8 @@
   :return (($num * 10 + $stage) * 1000 + $stageNum)
 }
 
-# Creates the backup files selected by `content` and returns their names.
-# Both commands return only when the file is written (checked on CHR and hAP, v6 and v7),
-# so no delay is needed. On a failure it removes the files of this set and raises an error.
+# Creates the backup files selected by `content` and returns their names. Both commands return
+# only after the file is written. On a failure it removes the files of this set and raises an error.
 # :put [$FuncCreateBackups baseName="daily" content="both" password="" sensitive=false osMajor=7]
 :local FuncCreateBackups do={
   :local SMP "Bkp&Upd:"
@@ -141,25 +141,17 @@
 
     :if ($content != "full") do={
       :set files ($files, "$baseName.rsc")
-      :if ($sensitive != true) do={
-        :log info "$SMP exporting config without sensitive data: `$baseName.rsc`"
-        /export compact hide-sensitive terse file=$baseName
-      } else={
-        :log info "$SMP exporting config with sensitive data: `$baseName.rsc`"
-        :if ($osMajor = 6) do={
-          # v6 exports sensitive data by default
-          /export compact terse file=$baseName
-        } else={
-          # v7 needs `show-sensitive`. v6 rejects the whole script at parse time when it sees
-          # that flag, even in a branch that never runs, so it stays in a string until here.
-          :local exportFunc [:parse "/export compact show-sensitive terse file=\$baseName"]
-          $exportFunc baseName=$baseName
-        }
-      }
-      # v7 can write an `#error exporting` line into the file and carry on, so a non-empty file
-      # is not enough. Only a line start counts: the export also holds this script's source,
-      # where that text appears too, but with its line breaks escaped. v6 has no such marker
-      # and returns no contents for files this size.
+      # v6 exports sensitive data by default, v7 needs `show-sensitive`. v6 rejects the whole
+      # script at parse time when it sees that flag, so the command stays in a string.
+      :local exportCmd "/export compact hide-sensitive terse file=\$baseName"
+      :if ($sensitive = true and $osMajor = 6) do={ :set exportCmd "/export compact terse file=\$baseName" }
+      :if ($sensitive = true and $osMajor >= 7) do={ :set exportCmd "/export compact show-sensitive terse file=\$baseName" }
+      :log info "$SMP exporting config, sensitive data: `$sensitive`: `$baseName.rsc`"
+      :local exportFunc [:parse $exportCmd]
+      $exportFunc baseName=$baseName
+      # v7 can write an `#error exporting` line and carry on. Only a line start counts, the
+      # script source in the export holds that text with escaped line breaks. `contents` is
+      # empty from 61440 bytes on, so larger exports go unchecked.
       :if ($osMajor >= 7) do={
         :local exportText ""
         :do { :set exportText [/file get [/file find name="$baseName.rsc"] contents] } on-error={}
@@ -189,10 +181,10 @@
   :return $files
 }
 
-# Sends an e-mail and returns true only when RouterOS reports it delivered.
-# `last-status` is shared by every sender on the device. v6 sends in the background and never
-# raises an error, v7 blocks until done and raises one on failure. So wait for any earlier
-# mail first, send, then wait for ours, at most 60 s each. Attachments must stay until then.
+# Sends an e-mail and returns true only when RouterOS reports it delivered. `last-status` is
+# shared by every sender. v6 sends in the background and never raises an error, v7 blocks and
+# raises one on failure. So wait up to 60 s for an earlier mail, send, then wait up to 60 s for
+# ours. Attachments must stay until then.
 # :put [$FuncSendEmail to="admin@example.com" subject="Test" body="It works" files=""]
 :local FuncSendEmail do={
   :local SMP "Bkp&Upd:"
@@ -205,6 +197,10 @@
     :delay 1s
     :set waited ($waited + 1)
     :set status [/tool e-mail get last-status]
+  }
+  :if ($status = "resolving-dns" or $status = "in-progress") do={
+    :log error "$SMP Email not sent: a previous send did not complete after 60 seconds"
+    :return false
   }
 
   :do {
@@ -262,13 +258,14 @@
 # Initial validation
 #
 
-# Set by the startup task. It exists only after a reboot, so this run continues an update cycle.
-:global bkpupdBoot
-:local isBootRun ($bkpupdBoot = true)
-:do { /system script environment remove [find name="bkpupdBoot"] } on-error={}
+# The startup task runs this source with bkpupdBoot=true. Unlike a global, the argument reaches
+# no other copy of the script, such as one started by the user's own startup task.
+:local isBootRun ([:tostr $bkpupdBoot] = "true")
 
-# A second copy would race this one on the startup task and on the shared e-mail status
-:if ([:len [/system script job find where script="BackupAndUpdate"]] > 1) do={
+# A second copy would race this one on the startup task and on the shared e-mail status.
+# The boot run is not a script job, so it is not counted. A normal run beside it installs
+# nothing while the cycle is pending.
+:if (!$isBootRun and [:len [/system script job find where script="BackupAndUpdate"]] > 1) do={
   :log error "$SMP Another copy of the script is already running. Script stopped."
   :error $exitErrorMessage
 }
@@ -315,13 +312,9 @@
   :error $exitErrorMessage
 }
 
-# The SMTP server property is `address` on v6 and `server` on v7. An empty one reads as 0.0.0.0.
+# The SMTP server property is `server` on v7 and `address` on v6. An empty one reads as 0.0.0.0.
 :local emailServer ""
-:if ($osMajor = 6) do={
-  :set emailServer [/tool e-mail get address]
-} else={
-  :set emailServer [/tool e-mail get server]
-}
+:do { :set emailServer [/tool e-mail get server] } on-error={ :set emailServer [/tool e-mail get address] }
 :if ([:tostr $emailServer] = "0.0.0.0") do={
   :log error ("$SMP Email server address is not correct: `$emailServer`, check `Tools -> Email`. Script stopped.")
   :error $exitErrorMessage
@@ -329,10 +322,6 @@
 :if ([:len [/tool e-mail get from]] < 3) do={
   :log error ("$SMP Email configuration FROM address is not correct: `$[/tool e-mail get from]`, check `Tools -> Email`. Script stopped.")
   :error $exitErrorMessage
-}
-
-:if ([:len $backupPassword] > 0 and $backupContent != "full") do={
-  :log warning "$SMP The .rsc export contains the source of this script, `backupPassword` included, in plain text. Use backupContent \"full\" to keep the password off the e-mail."
 }
 
 # CHR and x86 have no RouterBOARD and no RouterBOOT to upgrade. CHR reports false on v6 and has no such property on v7.
@@ -345,22 +334,24 @@
 
 :local bootTask [/system scheduler find name=$bootTaskName]
 :local bootTaskComment ""
-:local cycle [:toarray ""]
-:if ([:len $bootTask] > 0) do={
-  :set bootTaskComment [/system scheduler get $bootTask comment]
-  :set cycle [:toarray $bootTaskComment]
-}
+:if ([:len $bootTask] > 0) do={ :set bootTaskComment [/system scheduler get $bootTask comment] }
+:local cycle [:toarray $bootTaskComment]
 :local isCycleValid (($cycle->0) = "bkpupd" and ($cycle->1) = "1" and [:len $cycle] >= 5 and (($cycle->2) = "await-os" or ($cycle->2) = "await-routerboot"))
+:local fromOs ($cycle->3)
+:local toOs ($cycle->4)
 
-:if ($isBootRun and !$isCycleValid) do={
-  :log error "$SMP The startup task `$bootTaskName` holds no update cycle state this script knows: `$bootTaskComment`. Removing it. Script stopped."
+# A disabled task never finishes its cycle, and one without known state (an older version of
+# this script, or edited) cannot. Left in place, either would block updates for good.
+:if ([:len $bootTask] > 0 and (!$isCycleValid or [/system scheduler get $bootTask disabled])) do={
+  :log warning "$SMP The startup task `$bootTaskName` is disabled or holds no update cycle state this script knows: `$bootTaskComment`. Removing it, continuing as a normal run."
   :do { /system scheduler remove $bootTask } on-error={}
-  :error $exitErrorMessage
+  :set bootTask [:toarray ""]
+  :set isBootRun false
 }
 
 # The task is removed when its cycle ends. If a normal run still finds it, the reboot has not
-# happened yet, or the task belongs to an older version of this script. Either way the next
-# boot finishes that cycle, so leave the task alone and install nothing until then.
+# happened yet. The next boot finishes that cycle, so leave the task alone and install nothing
+# until then.
 :local isCyclePending (!$isBootRun and [:len $bootTask] > 0)
 :if ($isCyclePending) do={
   :log warning "$SMP An update cycle is unfinished, startup task `$bootTaskName` exists: `$bootTaskComment`. It finishes after the next reboot. No RouterOS update will be installed until then."
@@ -377,13 +368,11 @@
 :local isRouterbootOk true
 :if ($isBootRun) do={
   :set phase "report"
-  :local fromOs ($cycle->3)
   :log info "$SMP Continuing the update cycle after a reboot: `$bootTaskComment`, installed RouterOS: `v$osVersion`"
 
-  # The startup task fires at uptime 10-35 s. On a hAP, a reboot that early in the first boot of
-  # new RouterOS was logged as "rebooted without proper shutdown", so the RouterBOOT step waits.
-  # The report waits too: without an RTC the clock is off until /ip cloud or NTP sets it (about
-  # a minute in tests), and DNS answered only at uptime 30-38 s. Two minutes covers all three.
+  # The startup task fires at uptime 10-35 s. A RouterBOOT reboot that early in the first boot
+  # of new RouterOS was logged as unclean on a hAP. Without an RTC the clock is wrong for about a
+  # minute, and DNS answered only at uptime 30-38 s. Two minutes covers all three.
   :log info "$SMP Waiting for 2 minutes of uptime, so the system, clock and DNS are ready"
   :while ([/system resource get uptime] < 2m) do={ :delay 5s }
 
@@ -404,27 +393,21 @@
     } else={
       :if ([$FuncVersionNum $fwUpgrade] > [$FuncVersionNum $fwCurrent]) do={
         # With auto-upgrade=yes RouterOS has already flashed it during this boot, yet
-        # current-firmware changes only after a reboot. Upgrading again is harmless.
-        :log info "$SMP Upgrading routerboard firmware from v.$fwCurrent to v.$fwUpgrade"
-        :do {
-          /system routerboard upgrade
-          /system scheduler set $bootTask comment=("bkpupd,1,await-routerboot," . $fromOs . "," . ($cycle->4) . "," . $fwUpgrade)
-          :set phase "routerboot"
-        } on-error={
-          :log error "$SMP Routerboard firmware upgrade failed"
-          :set routerbootStatus "upgrade from v$fwCurrent to v$fwUpgrade failed, check device logs"
-          :set isRouterbootOk false
+        # current-firmware changes only after a reboot. 7.26 then refuses the upgrade as
+        # "already up to date", so reboot whatever it says. The check after the reboot decides.
+        :log info "$SMP Upgrading RouterBOOT from v$fwCurrent to v$fwUpgrade"
+        :do { /system routerboard upgrade } on-error={
+          :log info "$SMP /system routerboard upgrade failed, RouterOS may have flashed it at boot already (auto-upgrade)"
         }
+        /system scheduler set $bootTask comment=("bkpupd,1,await-routerboot," . $fromOs . "," . $toOs . "," . $fwUpgrade)
+        :log info "$SMP Rebooting to activate RouterBOOT v$fwUpgrade"
+        :set phase "routerboot"
+        /system reboot
       } else={
         :set routerbootStatus "v$fwCurrent, no upgrade needed"
       }
     }
   }
-}
-
-:if ($phase = "routerboot") do={
-  :log info "$SMP routerboard upgrade process was completed, going to reboot in a moment!"
-  /system reboot
 }
 
 #
@@ -503,8 +486,9 @@
 
 ## REPORT: the last run of an update cycle. Creates the after-update backup and sends the final report.
 :if ($phase = "report") do={
-  :local fromOs ($cycle->3)
-  :local toOs ($cycle->4)
+  # Remove the task before the after-update backup. A backup that still holds it would start
+  # this report again, with a fresh "Update completed" mail, whenever it is restored.
+  :do { /system scheduler remove [find name=$bootTaskName] } on-error={ :log error "$SMP Could not remove the startup task `$bootTaskName`" }
   :local mailSubject $mailSubjectPrefix
   :local mailBody ""
   :local mailAttachments [:toarray ""]
@@ -514,7 +498,9 @@
     :set mailSubject ($mailSubject . " - Update completed")
     :set mailBody ("RouterOS upgrade process was completed\r\nRouterOS version: v.$fromOs -> v.$osVersion")
     :if ($osVersion != $toOs) do={
-      :set mailBody ($mailBody . " (the update check offered v.$toOs, the installer took the release available at install time)")
+      :log warning "$SMP Installed RouterOS v$osVersion differs from the expected v$toOs"
+      :set mailSubject ($mailSubject . " - Unexpected version v$osVersion")
+      :set mailBody ($mailBody . "\r\nWARNING: expected v.$toOs, which the update check offered. The installer took the release available at install time.")
     }
     :set mailBody ($mailBody . "\r\nRouterboard firmware: $routerbootStatus\r\n$changelogUrl")
     :if (!$isRouterbootOk) do={
@@ -537,28 +523,21 @@
   }
   :set mailBody ($mailBody . "\r\n\r\n$mailBodyDeviceInfo\r\n\r\n$mailBodyCopyright")
 
-  # The update has already happened, and keeping the attachments for a later run would leave
-  # secrets on the device. So retry within this run, then give up.
-  :local isMailSent false
-  :for attempt from=1 to=3 do={
-    :if (!$isMailSent) do={
-      :set isMailSent [$FuncSendEmail to=$emailAddress subject=$mailSubject body=$mailBody files=$mailAttachments]
-      :if (!$isMailSent and $attempt < 3) do={
-        :log warning "$SMP Final report not sent, retrying in a minute (attempt $attempt of 3)"
-        :delay 1m
-      }
-    }
+  # Retry once: right after boot the mail server can still be unreachable. No backup file
+  # outlives this run, so repeated failures cannot fill the storage.
+  :local isMailSent [$FuncSendEmail to=$emailAddress subject=$mailSubject body=$mailBody files=$mailAttachments]
+  :if (!$isMailSent) do={
+    :log warning "$SMP Final report not sent, retrying in a minute"
+    :delay 1m
+    :set isMailSent [$FuncSendEmail to=$emailAddress subject=$mailSubject body=$mailBody files=$mailAttachments]
   }
-
   :foreach fileName in=$mailAttachments do={
     :do { /file remove [find name=$fileName] } on-error={ :log warning "$SMP Could not remove file `$fileName`" }
   }
-  :do { /system scheduler remove [find name=$bootTaskName] } on-error={ :log error "$SMP Could not remove the startup task `$bootTaskName`" }
-
   :if ($isMailSent) do={
     :log info "$SMP Final report email sent successfully, the update cycle is finished."
   } else={
-    :log error "$SMP The update cycle is finished, but the final report email could not be sent."
+    :log error "$SMP The update cycle is finished, but the final report email could not be sent. Its backup files were removed."
   }
 }
 
@@ -577,25 +556,25 @@
 
   # Checking for new version
   :if ($scriptMode = "osupdate" or $scriptMode = "osnotify") do={
+    # v6 offers v7 on its `upgrade` channel only. Early 6.49 builds lack it and check the
+    # configured channel instead, which first brings them to the newest 6.49. The value goes in
+    # as an expression: v7 rejects the literal `channel=upgrade` when it parses the script.
+    :if ($osMajor = 6 and $allowMajorUpgrade = true and $scriptMode = "osupdate" and $installOnlyPatchUpdates != true) do={
+      :do { /system package update set channel=("upgrade"); :set updateChannel "upgrade" } on-error={}
+    }
     :log info ("$SMP Setting update channel to `$updateChannel`")
     /system package update set channel=$updateChannel
     :log info ("$SMP Checking for new RouterOS version. Current installed version is: `$osVersion`")
     /system package update check-for-updates
 
-    # In lab and hAP tests from a scheduler the check finished before returning, but PR #85 saw
-    # it return early in the field. So poll for a final status, with a timeout as the fallback.
-    :local packageUpdateStatus "undefined"
-    :local checkTimeout 60
-    :local checkCounter 0
+    # The check can return before it has finished (PR #85), so poll for a final status
     :delay 2s
-    :while ($checkCounter < $checkTimeout) do={
+    :local packageUpdateStatus [/system package update get status]
+    :local waited 0
+    :while ($packageUpdateStatus != "New version is available" and $packageUpdateStatus != "System is already up to date" and $waited < 60) do={
+      :delay 1s
+      :set waited ($waited + 1)
       :set packageUpdateStatus [/system package update get status]
-      :if ($packageUpdateStatus = "New version is available" or $packageUpdateStatus = "System is already up to date") do={
-        :set checkCounter $checkTimeout
-      } else={
-        :delay 1s
-        :set checkCounter ($checkCounter + 1)
-      }
     }
 
     :set routerOsVersionAvailable [/system package update get latest-version]
@@ -640,6 +619,10 @@
     :if ($skipReason = "" and $newMajor != $osMajor and $newNum < [$FuncVersionNum "7.23"]) do={
       :set skipReason "the script supports v7.23 or newer only"
     }
+    # A beta or rc build has a stage below 2 in the version number, see FuncVersionNum
+    :if ($skipReason = "" and $installOnlyPatchUpdates = true and (($osNum / 1000) % 10) < 2) do={
+      :set skipReason "the installed v$osVersion is a beta or rc build, and the script is set to install only patch updates of stable releases"
+    }
     :if ($skipReason = "" and $installOnlyPatchUpdates = true and ($newNum / 10000000) != ($osNum / 10000000)) do={
       :set skipReason "it is not a patch update, and the script is set to install only patch updates"
     }
@@ -669,7 +652,7 @@
       :set mailPtBodyAction ($mailPtBodyAction . "\r\nThe update process for device '$deviceIdentityName' is scheduled to upgrade RouterOS from version v.$osVersion to version v.$routerOsVersionAvailable (Update channel: $updateChannel)")
       :set mailPtBodyAction ($mailPtBodyAction . "\r\nPlease note: The update will proceed only after a successful backup.")
       :set mailPtBodyAction ($mailPtBodyAction . "\r\nA final report with detailed information will be sent once the update process is completed.")
-      :set mailPtBodyAction ($mailPtBodyAction . "\r\nIf you do not receive a second email within the next 10 minutes, there may be an issue. Please check your device logs for further information.")
+      :set mailPtBodyAction ($mailPtBodyAction . "\r\nIf you do not receive a second email within the next 30 minutes, there may be an issue. Please check your device logs for further information.")
     }
 
     :do {
@@ -701,26 +684,35 @@
     }
   }
 
-  :if ([:len $mailAttachments] > 0) do={
-    :log info "$SMP Cleaning up backup files from the file system..."
-    :foreach fileName in=$mailAttachments do={
-      :do { /file remove [find name=$fileName] } on-error={ :log warning "$SMP Could not remove file `$fileName`" }
-    }
+  :foreach fileName in=$mailAttachments do={
+    :do { /file remove [find name=$fileName] } on-error={ :log warning "$SMP Could not remove file `$fileName`" }
   }
 
   :if ($isOsNeedsToBeUpdated) do={
     :log info "$SMP everything is ready to install new RouterOS, going to start the update process and reboot the device."
-    # The startup task restarts the script after the reboot. Its on-event never changes, the
-    # cycle state lives in the comment, and nothing is installed unless that state reads back.
+    # The task runs the script's source, not /system script run, so the script's own policy does
+    # not apply there. A run that lacks part of the task's policy cannot grant it, and v6 then
+    # adds the task with less, so check the policy and the comment it got.
     :local cycleState ("bkpupd,1,await-os," . $osVersion . "," . $routerOsVersionAvailable)
+    :local failReason "the startup task could not be created, the script and its scheduler task need the policy ftp,read,write,policy,test,sensitive,reboot"
     :do {
-      /system scheduler add name=$bootTaskName start-time=startup interval=0 policy=ftp,read,write,policy,test,sensitive,reboot comment=$cycleState on-event=":global bkpupdBoot true; /system script run BackupAndUpdate"
-      :if ([/system scheduler get [find name=$bootTaskName] comment] != $cycleState) do={ :error "cycle state not saved" }
+      /system scheduler add name=$bootTaskName start-time=startup interval=0 policy=ftp,read,write,policy,test,sensitive,reboot comment=$cycleState on-event=":local run [:parse [/system script get [find name=\"BackupAndUpdate\"] source]]; \$run bkpupdBoot=true"
+      :local task [/system scheduler find name=$bootTaskName]
+      :if ([/system scheduler get $task comment] != $cycleState or [:len [/system scheduler get $task policy]] < 7) do={ :error "startup task incomplete" }
+
+      :set failReason "the installer failed"
       /system package update install
+
+      # v7 reboots before `install` returns, v6 returns after the download and reboots seconds
+      # later. Still running after 3 minutes means nothing will be installed.
+      :delay 3m
+      :set failReason "the installer returned, but the device did not reboot"
+      :error "no reboot"
     } on-error={
       :do { /system scheduler remove [find name=$bootTaskName] } on-error={}
-      :log error "$SMP Failed to install new RouterOS version. Please check device logs for more details."
-      $FuncSendEmail to=$emailAddress subject=($mailSubjectPrefix . " - Update failed") body="The script was unable to install new RouterOS version. Please check device logs for more details." files=""
+      :local updateStatus [/system package update get status]
+      :log error "$SMP Update failed: $failReason. Updater status: `$updateStatus`"
+      $FuncSendEmail to=$emailAddress subject=($mailSubjectPrefix . " - Update failed") body=("The script did not install the new RouterOS version: $failReason.\r\nUpdater status: `$updateStatus`\r\nPlease check device logs for more details.") files=""
       :error $exitErrorMessage
     }
   }
