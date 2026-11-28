@@ -11,7 +11,7 @@
 # You can contact me by e-mail at tebiev@mail.com
 #
 # IMPORTANT!
-# Supported RouterOS versions: v6.49 and newer v6, v7.23 and newer. On older ones the script stops.
+# Supported RouterOS versions: v6.49.19 and newer v6, v7.23 and newer. On older ones the script stops.
 # The script must be saved as `BackupAndUpdate`, the update cycle runs it by that name after a reboot.
 # Minimum policy for the script and its scheduler task: ftp,read,write,policy,test,sensitive,reboot
 # The script's policy must not be wider than the policy of the scheduler task that runs it
@@ -298,8 +298,8 @@
 :local osNum [$FuncVersionNum $osVersion]
 :local osMajor [:tonum [:pick $osVersion 0 [:find $osVersion "."]]]
 
-:if ($osNum < [$FuncVersionNum "6.49"] or ($osMajor >= 7 and $osNum < [$FuncVersionNum "7.23"])) do={
-  :log error ("$SMP RouterOS v$osVersion is not supported, the script needs v6.49 or newer v6, or v7.23 or newer. Script stopped.")
+:if ($osNum < [$FuncVersionNum "6.49.19"] or ($osMajor >= 7 and $osNum < [$FuncVersionNum "7.23"])) do={
+  :log error ("$SMP RouterOS v$osVersion is not supported, the script needs v6.49.19 or newer v6, or v7.23 or newer. Script stopped.")
   :error $exitErrorMessage
 }
 
@@ -547,11 +547,10 @@
 
   # Checking for new version
   :if ($scriptMode = "osupdate" or $scriptMode = "osnotify") do={
-    # v6 offers v7 on its `upgrade` channel only. Early 6.49 builds lack it and check the
-    # configured channel instead, which first brings them to the newest 6.49. The value goes in
-    # as an expression: v7 rejects the literal `channel=upgrade` when it parses the script.
+    # v6 offers v7 on its `upgrade` channel only. Set through the variable: v7 has no such
+    # channel and rejects the literal `channel=upgrade` when it parses the script.
     :if ($osMajor = 6 and $allowMajorUpgrade = true and $scriptMode = "osupdate" and $installOnlyPatchUpdates != true) do={
-      :do { /system package update set channel=("upgrade"); :set updateChannel "upgrade" } on-error={}
+      :set updateChannel "upgrade"
     }
     :log info ("$SMP Setting update channel to `$updateChannel`")
     /system package update set channel=$updateChannel
@@ -605,10 +604,6 @@
 
     :if ($newMajor != $osMajor and $allowMajorUpgrade != true) do={
       :set skipReason "it is a new major version, and `allowMajorUpgrade` is not enabled"
-    }
-    # v6 channels offered v7 releases older than the script supports (7.12.1 on 6.49.18)
-    :if ($skipReason = "" and $newMajor != $osMajor and $newNum < [$FuncVersionNum "7.23"]) do={
-      :set skipReason "the script supports v7.23 or newer only"
     }
     # A beta or rc build has a stage below 2 in the version number, see FuncVersionNum
     :if ($skipReason = "" and $installOnlyPatchUpdates = true and (($osNum / 1000) % 10) < 2) do={
@@ -700,8 +695,8 @@
       /system package update install
 
       # v7 reboots before `install` returns, v6 returns after the download and reboots seconds
-      # later. Still running after 3 minutes means nothing will be installed.
-      :delay 3m
+      # later. Still running after 2 minutes means nothing will be installed.
+      :delay 2m
       :set failReason "the installer returned, but the device did not reboot"
       :error "no reboot"
     } on-error={
