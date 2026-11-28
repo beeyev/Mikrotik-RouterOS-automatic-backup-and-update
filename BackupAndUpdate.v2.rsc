@@ -13,8 +13,6 @@
 # IMPORTANT!
 # Supported RouterOS versions: v6.49.19 and newer v6, v7.23 and newer. On older ones the script stops.
 # The script must be saved as `BackupAndUpdate`, the update cycle runs it by that name after a reboot.
-# Minimum policy for the script and its scheduler task: ftp,read,write,policy,test,sensitive,reboot
-# The script's policy must not be wider than the policy of the scheduler task that runs it
 #
 # --- MODIFY THIS SECTION AS NEEDED ---
 # Notification e-mail
@@ -681,15 +679,10 @@
 
   :if ($isOsNeedsToBeUpdated) do={
     :log info "$SMP everything is ready to install new RouterOS, going to start the update process and reboot the device."
-    # The task runs the script's source, not /system script run, so the script's own policy does
-    # not apply there. A run that lacks part of the task's policy cannot grant it, and v6 then
-    # adds the task with less, so check the policy and the comment it got.
     :local cycleState ("bkpupd,1,await-os," . $osVersion . "," . $routerOsVersionAvailable)
-    :local failReason "the startup task could not be created, the script and its scheduler task need the policy ftp,read,write,policy,test,sensitive,reboot"
+    :local failReason "the startup task could not be created"
     :do {
-      /system scheduler add name=$bootTaskName start-time=startup interval=0 policy=ftp,read,write,policy,test,sensitive,reboot comment=$cycleState on-event=":local run [:parse [/system script get [find name=\"BackupAndUpdate\"] source]]; \$run bkpupdBoot=true"
-      :local task [/system scheduler find name=$bootTaskName]
-      :if ([/system scheduler get $task comment] != $cycleState or [:len [/system scheduler get $task policy]] < 7) do={ :error "startup task incomplete" }
+      /system scheduler add name=$bootTaskName start-time=startup interval=0 comment=$cycleState on-event=":local run [:parse [/system script get [find name=\"BackupAndUpdate\"] source]]; \$run bkpupdBoot=true"
 
       :set failReason "the installer failed"
       /system package update install
