@@ -14,7 +14,7 @@ This script allows you to generate daily backups of MikroTik and send them to an
 - Works on RouterBOARD devices and on CHR.
 
 ## Requirements
-- RouterOS v6.49.19 or newer v6, or v7.23 or newer
+- RouterOS `v6.49.19` or newer `v6`, or `v7.23` or newer
 - The script must be named `BackupAndUpdate`. After a reboot the update cycle runs it by that name
 - A working email configuration in `Tools -> Email`
 
@@ -24,7 +24,7 @@ This script allows you to generate daily backups of MikroTik and send them to an
 - **Backups and automatic RouterOS upgrade** `osupdate` - The script checks for a new version of RouterOS. If one is found, it creates a backup, sends it, and starts the upgrade. After the reboot it checks the installed version, upgrades the Routerboard firmware if needed, and sends a second email with backups of the updated system. Two emails in total: the first with the backups from the prior RouterOS version, the second with the final report.
 
 ## Settings
-All settings are at the beginning of the script and are commented there.
+All settings are at the beginning of the script and are commented there
 
 | Setting | Default | Description |
 |---|---|---|
@@ -32,7 +32,7 @@ All settings are at the beginning of the script and are commented there.
 | `scriptMode` | `osupdate` | `backup`, `osupdate` or `osnotify`, see above. |
 | `forceBackup` | `false` | Create and send backups on every run in `osupdate` and `osnotify` modes too. |
 | `backupContent` | `both` | `full` (system backup), `export` (configuration export `.rsc`) or `both`. |
-| `backupPassword` | `` | Encrypts the system backup. Empty means no encryption. |
+| `backupPassword` | ` ` | Encrypts the system backup. Empty means no encryption. |
 | `sensitiveDataInConfig` | `false` | Include passwords and keys in the configuration export in plain text. |
 | `updateChannel` | `stable` | `stable`, `long-term`, `testing` or `development`. |
 | `installOnlyPatchUpdates` | `false` | In `osupdate` mode, install only patch updates of the installed version. |
@@ -75,11 +75,11 @@ On Event: `/system script run BackupAndUpdate;`
 
 Or you can use this command to create the task:
 ```bash
-/system scheduler add name="Firmware Updater" on-event="/system script run BackupAndUpdate;" start-time=(03:10:00 + [:totime [:pick [/system clock get time] 6 8]]) interval=1d comment="" disabled=no
+/system scheduler add name="Backup And Update" on-event="/system script run BackupAndUpdate;" start-time=(03:10:00 + [:totime [:pick [/system clock get time] 6 8]]) interval=1d comment="" disabled=no
 ```
 ##### 5. Test the script
-Once everything is set up, it's important to verify that the script is functioning properly.
-To do this, open a New Terminal and a Log window in your WinBox, then manually execute the script by typing `/system script run BackupAndUpdate;` in the Terminal.
+Once everything is set up, it's important to verify that the script is functioning properly.  
+To do this, open a New Terminal and a Log window in your WinBox, then manually execute the script by typing `/system script run BackupAndUpdate;` in the Terminal.  
 You will see the script's operation in the log window. If the script completes without any errors, check your email. You'll find a new message with backups from your MikroTik awaiting you.
 
 ## Development
