@@ -13,9 +13,8 @@
 # IMPORTANT!
 # Supported RouterOS versions: v6.49 and newer v6, v7.23 and newer. On older ones the script stops.
 # The script must be saved as `BackupAndUpdate`, the update cycle runs it by that name after a reboot.
-# Recommended minimum policy for the script and its scheduler task: ftp,read,write,policy,test,sensitive,reboot
-# The script's policy must not be wider than the policy of the scheduler task that runs it:
-# RouterOS before 7.24 refuses to run the script otherwise.
+# Minimum policy for the script and its scheduler task: ftp,read,write,policy,test,sensitive,reboot
+# The script's policy must not be wider than the policy of the scheduler task that runs it
 #
 # --- MODIFY THIS SECTION AS NEEDED ---
 # Notification e-mail
@@ -36,18 +35,15 @@
 :local forceBackup false
 
 # What to back up, possible values: full, export, both.
-# full    -   System backup (.backup), binary. Restores the whole configuration on the same device.
+# full    -   System binary backup. Restores the whole configuration on the same device.
 # export  -   Configuration export (.rsc), a readable script of commands.
 # both    -   Both files.
 :local backupContent "both"
 
 # Backup encryption password, no encryption if no password.
-# It protects the .backup file only. The .rsc export is plain text and contains this script,
-# password included, so use backupContent "full" if the password must not travel by e-mail.
 :local backupPassword ""
 
 # If true, passwords and keys will be included in the exported config (.rsc) in plain text.
-# Needs the `sensitive` policy, without it RouterOS silently leaves them out.
 :local sensitiveDataInConfig false
 
 ## Update channel. Possible values: stable, long-term, testing, development
@@ -59,16 +55,13 @@
 # Sends info if a newer (non-patch) version is found.
 :local installOnlyPatchUpdates false
 
-# Allows installing a new major version (scriptMode = "osupdate"), v6 to v7. On v6 the script then
-# checks MikroTik's v6-to-v7 channel `upgrade` instead of `updateChannel`, and goes on with
-# `updateChannel` on v7. Only v7.23 or newer is installed. Read the MikroTik v7 upgrade notes first.
+# Allows installing a new major version (scriptMode = "osupdate"), v6 to v7
 :local allowMajorUpgrade false
 
 # Include public IP info in email if set to true
 :local detectPublicIpAddress true
 
 ## Allow anonymous statistics collection. (script mode and generic non-sensitive device info)
-## The IP detection service receives them, so it also sees the device's public IP address.
 :local anonStats true
 
 #  !!! DO NOT EDIT BELOW THIS LINE UNLESS YOU KNOW WHAT YOU'RE DOING !!!
@@ -225,8 +218,7 @@
   :return false
 }
 
-# Returns the public IPv4 address, or "not-detected".
-# `query` carries the anonymous statistics, if enabled, to the default service only.
+# Returns the public IPv4 address, or "not-detected"
 :local FuncPublicIp do={
   :local SMP "Bkp&Upd:"
   :local services {"https://ipv4.mikrotik.ovh/"; "https://api.ipify.org/"}
@@ -238,8 +230,7 @@
     :if ($i = 0) do={ :set url ($url . $query) }
     :local answer ""
     :do { :set answer ([/tool fetch url=$url output=user as-value]->"data") } on-error={}
-    # The service ends its answer with a line break. :toip is lenient ("1.2.3" gives 1.2.0.3),
-    # so the answer must come back unchanged from a round trip to count as an address.
+    # Trim new line
     :set answer [:pick $answer 0 [:find ($answer . "\n") "\n"]]
     :if ([:typeof [:toip $answer]] = "ip" and [:tostr [:toip $answer]] = $answer) do={
       :return $answer
@@ -302,7 +293,7 @@
 }
 
 # `installed-version` is the bare version on v6 and v7. `/system resource get version` adds
-# the build channel before 7.25 only, and that label can differ from the configured channel.
+# the build channel before 7.25 only, and that label can differ from the configured channel
 :local osVersion [/system package update get installed-version]
 :local osNum [$FuncVersionNum $osVersion]
 :local osMajor [:tonum [:pick $osVersion 0 [:find $osVersion "."]]]
@@ -312,7 +303,7 @@
   :error $exitErrorMessage
 }
 
-# The SMTP server property is `server` on v7 and `address` on v6. An empty one reads as 0.0.0.0.
+# The SMTP server property is `server` on v7 and `address` on v6. An empty one reads as 0.0.0.0
 :local emailServer ""
 :do { :set emailServer [/tool e-mail get server] } on-error={ :set emailServer [/tool e-mail get address] }
 :if ([:tostr $emailServer] = "0.0.0.0") do={
@@ -324,7 +315,7 @@
   :error $exitErrorMessage
 }
 
-# CHR and x86 have no RouterBOARD and no RouterBOOT to upgrade. CHR reports false on v6 and has no such property on v7.
+# CHR and x86 have no RouterBOARD and no RouterBOOT to upgrade. CHR reports false on v6 and has no such property on v7
 :local isRouterboard false
 :do { :set isRouterboard ([/system routerboard get routerboard] = true) } on-error={}
 
@@ -458,7 +449,7 @@
 :set mailBodyDeviceInfo ($mailBodyDeviceInfo . "\r\nDevice date-time: $rawDate $rawTime ($[/system clock get time-zone-name])")
 :set mailBodyDeviceInfo ($mailBodyDeviceInfo . "\r\nUptime: $[/system resource get uptime]")
 
-## IP address detection and anonymous statistics, on normal runs and update reports
+## IP address detection
 :if ($phase != "routerboot" and ($detectPublicIpAddress = true or $anonStats = true)) do={
   :local statsQuery ""
   :if ($anonStats = true) do={
@@ -578,6 +569,10 @@
     }
 
     :set routerOsVersionAvailable [/system package update get latest-version]
+    # RouterOS reports any other version as new, also an older one, such as long-term after stable
+    :if ($packageUpdateStatus = "New version is available" and [$FuncVersionNum $routerOsVersionAvailable] <= $osNum) do={
+      :set packageUpdateStatus "System is already up to date"
+    }
 
     :if ($packageUpdateStatus = "New version is available") do={
       :log info ("$SMP New RouterOS version is available: `$routerOsVersionAvailable`")
@@ -608,11 +603,7 @@
     :local newMajor [:tonum [:pick $routerOsVersionAvailable 0 [:find $routerOsVersionAvailable "."]]]
     :local skipReason ""
 
-    # A channel can offer an older release, for example long-term after stable
-    :if ($newNum <= $osNum) do={
-      :set skipReason "it is not newer than the installed version"
-    }
-    :if ($skipReason = "" and $newMajor != $osMajor and $allowMajorUpgrade != true) do={
+    :if ($newMajor != $osMajor and $allowMajorUpgrade != true) do={
       :set skipReason "it is a new major version, and `allowMajorUpgrade` is not enabled"
     }
     # v6 channels offered v7 releases older than the script supports (7.12.1 on 6.49.18)
@@ -647,12 +638,6 @@
     :local backupName $backupNameTemplate
     :if ($isOsNeedsToBeUpdated) do={
       :set backupName $backupNameBeforeUpdate
-
-      :set mailSubjectPartAction "Update preparation"
-      :set mailPtBodyAction ($mailPtBodyAction . "\r\nThe update process for device '$deviceIdentityName' is scheduled to upgrade RouterOS from version v.$osVersion to version v.$routerOsVersionAvailable (Update channel: $updateChannel)")
-      :set mailPtBodyAction ($mailPtBodyAction . "\r\nPlease note: The update will proceed only after a successful backup.")
-      :set mailPtBodyAction ($mailPtBodyAction . "\r\nA final report with detailed information will be sent once the update process is completed.")
-      :set mailPtBodyAction ($mailPtBodyAction . "\r\nIf you do not receive a second email within the next 30 minutes, there may be an issue. Please check your device logs for further information.")
     }
 
     :do {
@@ -660,10 +645,21 @@
       :set mailPtSubjectBackup "Backup created"
       :set mailPtBodyBackup "System backups have been successfully created and attached to this email."
     } on-error={
-      :set isOsNeedsToBeUpdated false
+      :if ($isOsNeedsToBeUpdated) do={
+        :set isOsNeedsToBeUpdated false
+        :set mailPtBodyAction ($mailPtBodyAction . "\r\nThis update will not be installed, because the backup failed.")
+        :log warning "$SMP Backup creation failed, the update is canceled"
+      }
       :set mailPtSubjectBackup "Backup failed"
       :set mailPtBodyBackup "The script failed to create backups. Please check device logs for more details."
-      :log warning "$SMP Backup creation failed. Update process will be canceled if automatic update is enabled"
+    }
+
+    :if ($isOsNeedsToBeUpdated) do={
+      :set mailSubjectPartAction "Update preparation"
+      :set mailPtBodyAction ($mailPtBodyAction . "\r\nThe update process for device '$deviceIdentityName' is scheduled to upgrade RouterOS from version v.$osVersion to version v.$routerOsVersionAvailable (Update channel: $updateChannel)")
+      :set mailPtBodyAction ($mailPtBodyAction . "\r\nPlease note: The update will proceed only after a successful backup.")
+      :set mailPtBodyAction ($mailPtBodyAction . "\r\nA final report with detailed information will be sent once the update process is completed.")
+      :set mailPtBodyAction ($mailPtBodyAction . "\r\nIf you do not receive a second email within the next 30 minutes, there may be an issue. Please check your device logs for further information.")
     }
   }
 
@@ -678,7 +674,7 @@
     :if ($mailPtBodyBackup != "") do={ :set mailBody ($mailBody . $mailPtBodyBackup . "\r\n\r\n") }
     :set mailBody ($mailBody . $mailBodyDeviceInfo . "\r\n\r\n" . $mailBodyCopyright)
 
-    :if ([$FuncSendEmail to=$emailAddress subject=$mailSubject body=$mailBody files=$mailAttachments] != true) do={
+    :if ([$FuncSendEmail to=$emailAddress subject=$mailSubject body=$mailBody files=$mailAttachments] != true and $isOsNeedsToBeUpdated) do={
       :set isOsNeedsToBeUpdated false
       :log error "$SMP The script will not proceed with the update process, because the email was not sent."
     }
