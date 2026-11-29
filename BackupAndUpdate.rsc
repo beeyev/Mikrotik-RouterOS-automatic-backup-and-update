@@ -61,6 +61,10 @@
 # Include public IP info in email if set to true
 :local detectPublicIpAddress true
 
+# Services that answer with the bare public IPv4 address. The fallback is asked only when the first one fails.
+:local publicIpService "https://ipv4.mikrotik.ovh/"
+:local publicIpServiceFallback "https://api.ipify.org/"
+
 ## Allow anonymous statistics collection. (script mode and generic non-sensitive device info)
 :local anonStats true
 
@@ -217,25 +221,19 @@
     :return false
 }
 
-# Returns the public IPv4 address, or "not-detected"
+# Returns the public IPv4 address from the first of `urls` that answers with one, or "not-detected"
 :local FuncPublicIp do={
     :local SMP "Bkp&Upd:"
-    :local services {"https://ipv4.mikrotik.ovh/"; "https://api.ipify.org/"}
-    :local lastService 0
-    :if ($withFallback = true) do={ :set lastService 1 }
-
-    :for i from=0 to=$lastService do={
-        :local url ($services->$i)
-        :if ($i = 0) do={ :set url ($url . $query) }
-        :local answer ""
-        :do { :set answer ([/tool fetch url=$url output=user as-value]->"data") } on-error={}
-        # Trim new line
-        :set answer [:pick $answer 0 [:find ($answer . "\n") "\n"]]
-        :if ([:typeof [:toip $answer]] = "ip" and [:tostr [:toip $answer]] = $answer) do={
-            :return $answer
-        }
-        :if ($withFallback = true) do={
-            :log warning "$SMP Failed to detect public IP using service: `$($services->$i)`"
+    :foreach url in=$urls do={
+        :if ([:len $url] > 0) do={
+            :local answer ""
+            :do { :set answer ([/tool fetch url=$url output=user as-value]->"data") } on-error={}
+            # Trim new line
+            :set answer [:pick $answer 0 [:find ($answer . "\n") "\n"]]
+            :if ([:typeof [:toip $answer]] = "ip" and [:tostr [:toip $answer]] = $answer) do={
+                :return $answer
+            }
+            :log warning "$SMP Failed to detect public IP using service: `$url`"
         }
     }
     :return "not-detected"
@@ -449,30 +447,28 @@
 :set mailBodyDeviceInfo ($mailBodyDeviceInfo . "\r\nUptime: $[/system resource get uptime]")
 
 ## IP address detection
-:if ($phase != "routerboot" and ($detectPublicIpAddress = true or $anonStats = true)) do={
-    :local statsQuery ""
-    :if ($anonStats = true) do={
-        :local deviceMode "none"
-        # Older v6 builds have no device-mode and reject the whole script at parse time if they see
-        # the menu, so the command stays in a string. Reported on v7 only.
-        :if ($osMajor >= 7) do={
-            :local deviceModeFunc [:parse ":return [/system device-mode get mode]"]
-            :do { :set deviceMode [$deviceModeFunc] } on-error={}
-        }
-        :local query ("\?mode=" . $scriptMode . "&scriptver=" . $scriptVersion . "&updatechannel=" . $updateChannel . "&osver=" . $osVersion . "&phase=" . $phase . "&forcebackup=" . $forceBackup . "&onlypatchupdates=" . $installOnlyPatchUpdates . "&model=" . $deviceRbModel . "&deviceboard=" . $deviceBoardName . "&arch=" . [/system resource get architecture-name] . "&rb=" . $isRouterboard . "&content=" . $backupContent . "&devmode=" . $deviceMode . "&majorupgrade=" . $allowMajorUpgrade)
-        # /tool fetch rejects a URL with a space, and v7 CHR board names have them
-        :for i from=0 to=([:len $query] - 1) do={
-            :local char [:pick $query $i]
-            :if ($char = " ") do={ :set char "%20" }
-            :set statsQuery ($statsQuery . $char)
-        }
-    }
+:if ($phase != "routerboot" and $detectPublicIpAddress = true) do={
+    :local publicIpAddress [$FuncPublicIp urls=({$publicIpService; $publicIpServiceFallback})]
+    :set mailBodyDeviceInfo ($mailBodyDeviceInfo . "\r\nPublic IP address: $publicIpAddress")
+    :log info "$SMP Public IP address detected: `$publicIpAddress`"
+}
 
-    :local publicIpAddress [$FuncPublicIp query=$statsQuery withFallback=$detectPublicIpAddress]
-    :if ($detectPublicIpAddress = true) do={
-        :set mailBodyDeviceInfo ($mailBodyDeviceInfo . "\r\nPublic IP address: $publicIpAddress")
-        :log info "$SMP Public IP address detected: `$publicIpAddress`"
+:if ($phase != "routerboot" and $anonStats = true) do={
+    :local deviceMode "none"
+    :if ($osMajor >= 7) do={
+        :local deviceModeFunc [:parse ":return [/system device-mode get mode]"]
+        :do { :set deviceMode [$deviceModeFunc] } on-error={}
     }
+    :local query ("\?mode=" . $scriptMode . "&scriptver=" . $scriptVersion . "&updatechannel=" . $updateChannel . "&osver=" . $osVersion . "&phase=" . $phase . "&forcebackup=" . $forceBackup . "&onlypatchupdates=" . $installOnlyPatchUpdates . "&model=" . $deviceRbModel . "&deviceboard=" . $deviceBoardName . "&arch=" . [/system resource get architecture-name] . "&rb=" . $isRouterboard . "&content=" . $backupContent . "&devmode=" . $deviceMode . "&majorupgrade=" . $allowMajorUpgrade)
+    :local statsQuery ""
+    :for i from=0 to=([:len $query] - 1) do={
+        :local char [:pick $query $i]
+        :if ($char = " ") do={ :set char "%20" }
+        :if ($char = "+") do={ :set char "%2B" }
+        :set statsQuery ($statsQuery . $char)
+    }
+    :local url "https://ipv4.mikrotik.ovh/"
+    :do { /tool fetch url=($url . $statsQuery) output=none as-value } on-error={}
 }
 
 ## REPORT: the last run of an update cycle. Creates the after-update backup and sends the final report.
