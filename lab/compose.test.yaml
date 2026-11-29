@@ -1,0 +1,8 @@
+# Added by `make test`: no host ports, so the test lab can run next to the dev lab.
+services:
+  mailpit:
+    ports: !reset []
+  routeros7:
+    ports: !reset []
+  routeros6:
+    ports: !reset []

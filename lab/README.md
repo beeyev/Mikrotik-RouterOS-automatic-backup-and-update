@@ -65,8 +65,9 @@ installs and reboots. Each script upload adds a copy of the script source to it.
 Errors in a run started with `make ros` print to its output and end with `(:error; line N)` or
 `(line N column M)`. The line numbers match the `.rsc` file.
 
-To test the upgrade from v6 to v7, set `updateChannel` to `"testing"` in `BackupAndUpdate.rsc`. On v6
-the `stable` and `long-term` channels only offer v6 releases. Then:
+To test the upgrade from v6 to v7, set `allowMajorUpgrade` to `true` in `BackupAndUpdate.rsc` and
+keep the defaults `scriptMode "osupdate"` and `installOnlyPatchUpdates false`. The script then
+switches v6 to the `upgrade` channel, which offers the current v7. Then:
 
 ```sh
 make script V=6
@@ -88,3 +89,9 @@ curl -s -X DELETE http://127.0.0.1:8025/api/v1/messages               # empty th
 If the script reboots RouterOS, for example to install an update, `make ros` ends with
 `Received disconnect ... shutdown/reboot` and make reports `Error 255`. A command sent while RouterOS
 is rebooting waits until it is back.
+
+## End-to-end tests
+
+```sh
+make test
+```

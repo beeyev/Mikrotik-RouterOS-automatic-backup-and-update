@@ -4,13 +4,16 @@
 V ?= 7
 ROUTER = $(if $(filter 6 7,$(V)),routeros$(V),$(error V must be 6 or 7, got '$(V)'))
 port = $$(docker compose port $(1) $(2))
+# `make test` runs its own lab without host ports, under a project name unique to the run ($$ is the
+# recipe shell's PID), so it runs next to the dev lab and to other test runs.
+TEST_LAB = docker compose --progress quiet --project-name bkpupd-test-$$$$ -f compose.yaml -f compose.test.yaml
 
 # Passed through the environment so quotes and spaces survive. $(value)
 # keeps make from expanding RouterOS variables such as $x.
 override CMD := $(value CMD)
 export CMD
 
-.PHONY: help up down ssh ros script
+.PHONY: help up down ssh ros script test
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-6s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -40,3 +43,8 @@ script: ## Load ../BackupAndUpdate.rsc into RouterOS: make script [V=6]
 	@grep -q '^:local anonStats true$$' ../BackupAndUpdate.rsc || { echo "anonStats line not found in ../BackupAndUpdate.rsc" >&2; exit 1; }
 	@sed 's/^:local anonStats true/:local anonStats false/' ../BackupAndUpdate.rsc \
 		| docker compose --progress quiet run --rm --no-deps -T toolbox lab script $(ROUTER)
+
+test: ## Run the end-to-end tests in a separate, throwaway lab
+	@trap '$(TEST_LAB) down --remove-orphans >/dev/null 2>&1' EXIT; trap 'exit 130' INT TERM; \
+	$(TEST_LAB) run --rm --build -T -e TERM=xterm -v "$(CURDIR)/..:/repo:ro" toolbox bash -c \
+		'lab init || exit; rc=0; for r in routeros7 routeros6; do echo "# $$r"; ROUTER=$$r bats --pretty --timing /repo/lab/tests || rc=1; done; exit $$rc'

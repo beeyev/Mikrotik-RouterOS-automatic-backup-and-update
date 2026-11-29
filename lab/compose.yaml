@@ -4,7 +4,7 @@ name: bkpupd-lab
 
 services:
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.34.0
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: "1"
       MP_SMTP_AUTH_ALLOW_INSECURE: "1"
@@ -49,8 +49,10 @@ services:
   # One-shot: configures both routers (see toolbox/lab.sh), then exits.
   toolbox:
     build: ./toolbox
+    image: bkpupd-lab-toolbox
     container_name: bkpupd-lab-toolbox
     init: true
     depends_on:
+      - mailpit
       - routeros7
       - routeros6
