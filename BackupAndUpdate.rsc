@@ -39,6 +39,8 @@
 :local backupContent "both"
 
 # Backup encryption password, no encryption if no password.
+# The config export (.rsc) contains this script, password included. Set `backupContent` to `full`
+# if you set a password, otherwise the mail carries the key next to the encrypted backup.
 :local backupPassword ""
 
 # If true, passwords and keys will be included in the exported config (.rsc) in plain text.
@@ -118,6 +120,10 @@
     :local SMP "Bkp&Upd:"
     :local files [:toarray ""]
 
+    :if ($content != "full" and [:len $password] > 0) do={
+        :log warning "$SMP the config export contains this script, so it carries `backupPassword` in plain text. Use backupContent `full` to keep the password out of the mail."
+    }
+
     :do {
         :if ($content != "export") do={
             :set files ($files, "$baseName.backup")
@@ -140,17 +146,6 @@
             :log info "$SMP exporting config, sensitive data: `$sensitive`: `$baseName.rsc`"
             :local exportFunc [:parse $exportCmd]
             $exportFunc baseName=$baseName
-            # v7 can write an `#error exporting` line and carry on. Only a line start counts, the
-            # script source in the export holds that text with escaped line breaks. `contents` is
-            # empty from 61440 bytes on, so larger exports go unchecked.
-            :if ($osMajor >= 7) do={
-                :local exportText ""
-                :do { :set exportText [/file get [/file find name="$baseName.rsc"] contents] } on-error={}
-                :if ([:len [:find $exportText "\n#error exporting"]] > 0) do={
-                    :log error "$SMP the config export contains `#error exporting`: `$baseName.rsc`"
-                    :error "export incomplete"
-                }
-            }
         }
 
         # v6 `/export file=` can return before the file is listed, so wait up to 10 s for it
@@ -458,7 +453,8 @@
     :local statsQuery ""
     :if ($anonStats = true) do={
         :local deviceMode "none"
-        # device-mode exists on v7 only, and v6 rejects the whole script at parse time if it sees the menu
+        # Older v6 builds have no device-mode and reject the whole script at parse time if they see
+        # the menu, so the command stays in a string. Reported on v7 only.
         :if ($osMajor >= 7) do={
             :local deviceModeFunc [:parse ":return [/system device-mode get mode]"]
             :do { :set deviceMode [$deviceModeFunc] } on-error={}

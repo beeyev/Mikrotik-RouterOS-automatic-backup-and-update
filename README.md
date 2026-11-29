@@ -32,7 +32,7 @@ All settings are at the beginning of the script and are commented there
 | `scriptMode` | `osupdate` | `backup`, `osupdate` or `osnotify`, see above. |
 | `forceBackup` | `false` | Create and send backups on every run in `osupdate` and `osnotify` modes too. |
 | `backupContent` | `both` | `full` (system backup), `export` (configuration export `.rsc`) or `both`. |
-| `backupPassword` | ` ` | Encrypts the system backup. Empty means no encryption. |
+| `backupPassword` | ` ` | Encrypts the system backup. Empty means no encryption. The configuration export contains the script and this password, so use it with `backupContent` `full`. |
 | `sensitiveDataInConfig` | `false` | Include passwords and keys in the configuration export in plain text. |
 | `updateChannel` | `stable` | `stable`, `long-term`, `testing` or `development`. |
 | `installOnlyPatchUpdates` | `false` | In `osupdate` mode, install only patch updates of the installed version. |

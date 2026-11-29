@@ -65,8 +65,9 @@ installs and reboots. Each script upload adds a copy of the script source to it.
 Errors in a run started with `make ros` print to its output and end with `(:error; line N)` or
 `(line N column M)`. The line numbers match the `.rsc` file.
 
-To test the upgrade from v6 to v7, set `updateChannel` to `"testing"` in `BackupAndUpdate.rsc`. On v6
-the `stable` and `long-term` channels only offer v6 releases. Then:
+To test the upgrade from v6 to v7, set `allowMajorUpgrade` to `true` in `BackupAndUpdate.rsc` and
+keep the defaults `scriptMode "osupdate"` and `installOnlyPatchUpdates false`. The script then
+switches v6 to the `upgrade` channel, which offers the current v7. Then:
 
 ```sh
 make script V=6

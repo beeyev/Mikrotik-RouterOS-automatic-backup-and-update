@@ -99,8 +99,7 @@ export_of() {
 }
 
 # Last, it replaces RouterOS. Needs MikroTik's update server: v7 takes the current stable release,
-# v6 the current v7 through the `upgrade` channel. A v6 patch release loses the config on reboot in
-# this lab, see compose.yaml.
+# v6 the current v7 through the `upgrade` channel.
 @test "osupdate mode: installs the update, reboots, mails 'Update completed' with backups" {
   from="$(ros ':put [/system package update get installed-version]')"
   load_script 'scriptMode "osupdate"' 'allowMajorUpgrade true'
