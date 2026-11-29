@@ -686,6 +686,11 @@
         :do {
             /system scheduler add name=$bootTaskName start-time=startup interval=0 comment=$cycleState on-event=":local run [:parse [/system script get [find name=\"BackupAndUpdate\"] source]]; \$run bkpupdBoot=true"
 
+            # A download cut off on an earlier run can leave a partial package in `downloads/`, and then
+            # `install` returns without a reboot on every run (issue #89). Start from a clean download.
+            :do { /system package update cancel } on-error={}
+            :do { /file remove [find where name~"^downloads/.+\\.npk\$"] } on-error={}
+
             :set failReason "the installer failed"
             /system package update install
 

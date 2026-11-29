@@ -44,8 +44,6 @@ script: ## Load ../BackupAndUpdate.rsc into RouterOS: make script [V=6]
 	@sed 's/^:local anonStats true/:local anonStats false/' ../BackupAndUpdate.rsc \
 		| docker compose --progress quiet run --rm --no-deps -T toolbox lab script $(ROUTER)
 
-# `--pretty` prints passed tests green and failed ones red. Without a terminal (-T, CI) bats
-# defaults to plain TAP, and its formatter needs TERM for tput.
 test: ## Run the end-to-end tests in a separate, throwaway lab
 	@trap '$(TEST_LAB) down --remove-orphans >/dev/null 2>&1' EXIT; trap 'exit 130' INT TERM; \
 	$(TEST_LAB) run --rm --build -T -e TERM=xterm -v "$(CURDIR)/..:/repo:ro" toolbox bash -c \
