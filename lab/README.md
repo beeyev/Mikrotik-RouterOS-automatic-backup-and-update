@@ -88,3 +88,9 @@ curl -s -X DELETE http://127.0.0.1:8025/api/v1/messages               # empty th
 If the script reboots RouterOS, for example to install an update, `make ros` ends with
 `Received disconnect ... shutdown/reboot` and make reports `Error 255`. A command sent while RouterOS
 is rebooting waits until it is back.
+
+## End-to-end tests
+
+```sh
+make test
+```
