@@ -12,6 +12,9 @@ readonly ROS_PASSWORD='admin'
 readonly BOOT_TIMEOUT=900
 readonly SCRIPT_NAME='BackupAndUpdate'
 readonly SSH=(sshpass -e ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+# One SSH connection per router, reused for 60 s. Since 7.20 RouterOS delays every login, and after
+# about 14 quick password logins it rejects the correct password for a while. No setting turns it off.
+readonly MUX=(-o ControlMaster=auto -o 'ControlPath=/tmp/ssh-%h' -o ControlPersist=60)
 
 log_prefix=''
 
@@ -31,7 +34,9 @@ ssh_as() {
 # Runs a RouterOS command, or opens a session without one.
 # Usage: ros HOST [COMMAND...]
 ros() {
-  ssh_as "${ROS_PASSWORD}" "$@"
+  local host="$1"
+  shift
+  SSHPASS="${ROS_PASSWORD}" "${SSH[@]}" "${MUX[@]}" "${ROS_USER}@${host}" "$@"
 }
 
 # While admin's password is empty, RouterOS accepts any password, so this works
@@ -157,7 +162,7 @@ case "${1:-}" in
     ;;
   ros)
     # exec, so Ctrl+C, docker stop and timeout reach ssh. bash as PID 1 would ignore them.
-    SSHPASS="${ROS_PASSWORD}" exec "${SSH[@]}" "${ROS_USER}@${2:?usage: lab ros HOST [COMMAND]}" "${@:3}"
+    SSHPASS="${ROS_PASSWORD}" exec "${SSH[@]}" "${MUX[@]}" "${ROS_USER}@${2:?usage: lab ros HOST [COMMAND]}" "${@:3}"
     ;;
   script)
     load_script "${2:?usage: lab script HOST}"

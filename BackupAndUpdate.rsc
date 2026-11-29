@@ -111,8 +111,8 @@
     :return (($num * 10 + $stage) * 1000 + $stageNum)
 }
 
-# Creates the backup files selected by `content` and returns their names. Both commands return
-# only after the file is written. On a failure it removes the files of this set and raises an error.
+# Creates the backup files selected by `content` and returns their names. On a failure it removes
+# the files of this set and raises an error.
 # :put [$FuncCreateBackups baseName="daily" content="both" password="" sensitive=false osMajor=7]
 :local FuncCreateBackups do={
     :local SMP "Bkp&Upd:"
@@ -153,9 +153,15 @@
             }
         }
 
+        # v6 `/export file=` can return before the file is listed, so wait up to 10 s for it
         :foreach fileName in=$files do={
             :local size 0
-            :do { :set size [/file get [/file find name=$fileName] size] } on-error={}
+            :local tries 0
+            :while ($size = 0 and $tries < 10) do={
+                :do { :set size [/file get [/file find name=$fileName] size] } on-error={}
+                :if ($size = 0) do={ :delay 1s }
+                :set tries ($tries + 1)
+            }
             :if ($size > 0) do={
                 :log info "$SMP backup file saved: `$fileName`, $size bytes"
             } else={
