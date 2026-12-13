@@ -39,9 +39,14 @@
 :local backupContent "both"
 
 # Backup encryption password, no encryption if no password.
-# The config export (.rsc) contains this script, password included. Set `backupContent` to `full`
-# if you set a password, otherwise the mail carries the key next to the encrypted backup.
+# The config export (.rsc) contains this script, password included, and every user with the `read`
+# policy can see the script source. Keep the password in a disabled PPP secret instead, RouterOS hides
+# it from users and exports without the `sensitive` policy:
+#   /ppp secret add name=bkpupd-backup-password password="..." disabled=yes comment="BackupAndUpdate: backup password, not a login"
+# When the secret named by `backupPasswordSecret` exists, the script uses it and ignores `backupPassword`.
+# The script and the scheduler task that runs it then need the `sensitive` policy.
 :local backupPassword ""
+:local backupPasswordSecret "bkpupd-backup-password"
 
 # If true, passwords and keys will be included in the exported config (.rsc) in plain text.
 :local sensitiveDataInConfig false
@@ -123,10 +128,6 @@
 :local FuncCreateBackups do={
     :local SMP "Bkp&Upd:"
     :local files [:toarray ""]
-
-    :if ($content != "full" and [:len $password] > 0) do={
-        :log warning "$SMP the config export contains this script, so it carries `backupPassword` in plain text. Use backupContent `full` to keep the password out of the mail."
-    }
 
     :do {
         :if ($content != "export") do={
@@ -276,6 +277,27 @@
 :if ($backupContent != "full" and $backupContent != "export" and $backupContent != "both") do={
     :log error ("$SMP Script parameter `\$backupContent` contains invalid value: `$backupContent`. Script stopped.")
     :error $exitErrorMessage
+}
+
+:if ($backupContent != "full" and [:len $backupPassword] > 0) do={
+    :log warning "$SMP the config export contains this script, so it carries `backupPassword` in plain text. Keep the password in the PPP secret `$backupPasswordSecret` and leave `backupPassword` empty, or use backupContent `full`."
+}
+
+# Without the `sensitive` policy RouterOS returns the secret's password empty or masked, never the
+# real one, so a backup is never encrypted with the mask
+:local secretId [/ppp secret find where name=$backupPasswordSecret]
+:if ([:len $secretId] > 0) do={
+    :local secretPassword ""
+    :do { :set secretPassword [/ppp secret get $secretId password] } on-error={}
+    :if (([:len $secretPassword] = 0) or ($secretPassword ~ "^\\*+\$")) do={
+        :log error ("$SMP PPP secret `$backupPasswordSecret` exists, but its password could not be read. The script and the task that runs it need the `sensitive` policy. Script stopped.")
+        :error $exitErrorMessage
+    }
+    :set backupPassword $secretPassword
+    :log info "$SMP backup password read from PPP secret `$backupPasswordSecret`"
+    :if ($backupContent != "full" and $sensitiveDataInConfig = true) do={
+        :log warning "$SMP sensitiveDataInConfig is true, so the config export carries the backup password from the PPP secret in plain text."
+    }
 }
 
 :if ($scriptMode = "osupdate" and $installOnlyPatchUpdates = true and $updateChannel != "stable" and $updateChannel != "long-term") do={

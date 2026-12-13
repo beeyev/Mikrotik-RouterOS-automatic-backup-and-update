@@ -32,12 +32,23 @@ All settings are at the beginning of the script and are commented there
 | `scriptMode` | `osupdate` | `backup`, `osupdate` or `osnotify`, see above. |
 | `forceBackup` | `false` | Create and send backups on every run in `osupdate` and `osnotify` modes too. |
 | `backupContent` | `both` | `full` (system backup), `export` (configuration export `.rsc`) or `both`. |
-| `backupPassword` | ` ` | Encrypts the system backup. Empty means no encryption. The configuration export contains the script and this password, so use it with `backupContent` `full`. |
+| `backupPassword` | ` ` | Encrypts the system backup. Empty means no encryption. The configuration export contains the script and this password, so keep the password in a PPP secret instead (see below), or use `backupContent` `full`. |
+| `backupPasswordSecret` | `bkpupd-backup-password` | Name of the disabled PPP secret that holds the backup password. When it exists, it is used instead of `backupPassword`. |
 | `sensitiveDataInConfig` | `false` | Include passwords and keys in the configuration export in plain text. |
 | `updateChannel` | `stable` | `stable`, `long-term`, `testing` or `development`. |
 | `installOnlyPatchUpdates` | `false` | In `osupdate` mode, install only patch updates of the installed version. |
 | `allowMajorUpgrade` | `false` | In `osupdate` mode, allow the upgrade from v6 to v7.|
 | `detectPublicIpAddress` | `true` | Add the public IP address to the email. |
+
+### Keep the backup password out of the mail
+RouterOS writes the script source in plain text into the configuration export, so a password in `backupPassword` travels in the mailed `.rsc` next to the `.backup` it encrypts. Every user with the `read` policy can also see it in `System` -> `Scripts`.
+Keep it in a PPP secret instead. RouterOS hides secret passwords from users and from exports without the `sensitive` policy:
+```bash
+/ppp secret add name=bkpupd-backup-password password="your-backup-password" disabled=yes comment="BackupAndUpdate: backup password, not a login"
+```
+- `disabled=yes` keeps it from working as a PPP login. The comment tells the next admin not to delete or enable it.
+- The script and the scheduler task that runs it need the `sensitive` policy (both get it by default when a `full` user creates them). Without it the script stops with an error rather than make a backup with the wrong password.
+- Leave `backupPassword` empty and `sensitiveDataInConfig` `false`, otherwise the password still ends up in the export.
 
 ## How to use
 
