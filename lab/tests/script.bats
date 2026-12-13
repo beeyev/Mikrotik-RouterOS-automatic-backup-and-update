@@ -79,6 +79,28 @@ export_of() {
   [[ "$(export_of "${mail}")" == *"${SECRET}"* ]]
 }
 
+@test "backup password in PPP secret: encrypts the backup, the export leaves it out" {
+  ros '/ppp secret add name=bkpupd-backup-password password=e2e-backup-pw disabled=yes'
+  load_script 'scriptMode "backup"'
+  run_script
+  ros '/ppp secret remove [find name=bkpupd-backup-password]'
+  [[ "${output}" != *rror* ]]
+  [[ "${log}" == *'backup password read from PPP secret'* && "${log}" == *'creating system backup with password'* ]]
+  rsc="$(export_of "$(the_mail)")"
+  [[ "${rsc}" == *'bkpupd-backup-password'* && "${rsc}" != *'e2e-backup-pw'* ]]
+}
+
+@test "backup password in PPP secret, script without the sensitive policy: stops, sends nothing" {
+  ros '/ppp secret add name=bkpupd-backup-password password=e2e-backup-pw disabled=yes'
+  load_script 'scriptMode "backup"'
+  ros '/system script set [find name=BackupAndUpdate] policy=ftp,read,write,policy,test'
+  run_script
+  ros '/ppp secret remove [find name=bkpupd-backup-password]'
+  [[ "${output}" == *'script stopped due to an error'* ]]
+  [[ "${log}" == *'password could not be read'* ]]
+  [ "$(curl -fsS "${MAILPIT}/messages" | jq .messages_count)" -eq 0 ]
+}
+
 @test "invalid scriptMode: stops with the validation error, sends nothing" {
   load_script 'scriptMode "bogus"'
   run_script
